@@ -20,6 +20,15 @@ EgisTec `1c7a:0570` 指纹传感器取图验证工具，面向 macOS / 黑苹果
 | --- | --- |
 | `probe.c` | 只读探测：确认设备枚举、接口可打开、端点属性。不向设备发命令 |
 | `capture.c` | 取图：发送初始化+采集命令，输出 PGM 灰度图到 `out/` |
+| `enroll.c` + `fpsift.c` | 注册/匹配验证工具（已支持现场采集与离线比对） |
+| `fpcd.c` + `egis_usb.c` | 认证守护进程：常驻布防、令牌签发、模板管理 |
+| `pam_fpc.c` | PAM 模块：sudo 指纹免密 |
+| `FpcUnlock.m` | 锁屏代理：AX 检测 + CGEvent 代填密码 |
+
+## 完整认证栈（用户态，不装 kext）
+
+参考小米 `iicto/Xiaomi-Pro-15-2021-AMD-Hackintosh` 的 `enhancements_fingerprint` 架构，
+为 EgisTec `1c7a:0570` 实现的用户态旁路方案。见下方「认证栈」章节。
 
 ## 本地编译
 
@@ -53,11 +62,52 @@ workflow 固定用 `macos-15-intel` runner：
 
 触发方式：push 到 `main` 或在 Actions 页面手动 `Run workflow`。产物 `egis0570-macos-x86_64.tar.gz` 在 Artifacts 里下载。
 
+## 认证栈
+
+**能力边界**：这是用户态旁路，不是真正的 Touch ID。能做到 sudo 免密、锁屏解锁、系统认证框代填；
+做不到 Apple Pay / 钥匙串弹窗 / 第三方 App 的 Touch ID 验证（那些走 LocalAuthentication + Secure Enclave，
+黑苹果无 SE，任何项目都过不去）。开机登录窗解锁在本实现里预留了 `--loginwindow` 参数，
+前提是**未开启 FileVault**；开启 FileVault 后卡在预启动固件阶段，用户态代码没有机会运行。
+
+**架构**（USB 线程独占设备常驻布防，socket 线程只收发文本，绝不碰 USB）：
+
+```
+传感器 1c7a:0570 ─► fpcd USB 线程(布防+匹配) ─► 令牌 ─┬─► pam_fpc.so (sudo)
+                                                     └─► FpcUnlock (锁屏 AX+CGEvent)
+模板库: /private/var/db/egis0570/store/tpl/  (AES-256 sparsebundle)
+协议:   /var/run/fpcd.sock  (root:wheel 660, 逐行文本)
+```
+
+**编译**：
+
+```bash
+./build-stack.sh       # 产物在 build/，全部 x86_64，adhoc 签名
+```
+
+**部署**（默认只装文件与 LaunchDaemon，不改 `/etc/pam.d`）：
+
+```bash
+sudo ./install-stack.sh
+# 按提示录入指纹、验证
+# sudo 指纹需你确认后手动加一行到 /etc/pam.d/sudo_local（脚本会打印命令）
+```
+
+**卸载**：`sudo ./uninstall-stack.sh`（默认保留模板与密码）。
+
+**关键设计**：
+- 一次性令牌：布防命中后签发，PAM 只查令牌、`AUTH` 通过即返回，模块**拿不到明文密码**。
+- `PASSWORD` 命令只在**同一条连接刚通过 AUTH** 后有效，防止未认证取密码。
+- sudo 等待期间关 ECHO，用 `FIONREAD` 检测敲键；用户一开始输密码立刻 `PAM_IGNORE` 让位，字符留在缓冲区不丢。
+- 综合得分 = 0.45×RANSAC 内点归一化 + 0.55×NCC；阈值 `0.60` 是**保守初值，必须用异指样本标定**。
+- 兼容旧 `enroll` 工具只存 `.tpl` 的情况（降级为纯 RANSAC 评分）。
+
 ## 已知边界
 
-- 这颗传感器是小图按压式（约覆盖 15% 指纹面积），NBIS 细节点匹配无效；后续匹配要用 SIFT/OpenCV（参考 [keno2003/libfprint-egis0570](https://github.com/keno2003/libfprint-egis0570)）
-- 本仓库只做**取图验证**，不含指纹注册/匹配/解锁集成
+- 这颗传感器是小图按压式（约覆盖 15% 指纹面积），NBIS 细节点匹配无效，所以走 Shi-Tomasi+RANSAC+NCC
+- **匹配阈值 0.60 未经异指样本标定**，上线前必须采本人 3 次 + 未录入手指 1 次做门限测试
+- TCC 辅助功能授权绑 cdhash：重新编译 FpcUnlock 后需在 系统设置 > 隐私与安全 > 辅助功能 重新勾选
 - 协议来自公开逆向资料，仅用于个人设备研究
+- 源码默认不修改任何 EFI / config.plist / 系统文件；PAM 那一行需用户确认后手动添加
 
 ## 许可
 
