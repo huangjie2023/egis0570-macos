@@ -17,6 +17,9 @@
 
 /* 传感器原生尺寸。按压式小面积传感器，不是滑动式，
  * 所以没有高度自适应那一套——每次就是固定 114x57。 */
+#define EGIS0570_VID     0x1c7a
+#define EGIS0570_PID     0x0570
+
 #define EGIS0570_IMG_W   114
 #define EGIS0570_IMG_H   57
 
@@ -30,9 +33,17 @@ unsigned char *egis0570_capture_fingerprint_image(libusb_device_handle *handle,
  * 守护进程启动时调一次，之后用 wait_for_finger 轮询即可。返回 0 成功。 */
 int egis0570_arm(libusb_device_handle *handle);
 
-/* 布防等待：反复发取图序列，直到画面梯度能量连续两帧达到门限。
- * 前提是已经 arm 过（只发 repeat，不重发 init），开销小。
- * 返回 0 = 检测到手指，-1 = 超时或 USB 出错。 */
+/* 布防等待：反复发取图序列，把第一张"连续两帧都合格"的图直接交出去。
+ * 前提是已经 arm 过（只发 repeat，不重发 init），开销小（实测 68ms/次）。
+ *
+ * 为什么由它交图、而不是再调 capture：这颗传感器按压式、边沿触发，
+ * init 之后必须来一次新的按压才出图；手指已经按着不动时重新 init
+ * 只会拿到空帧。所以检测到就交付，不要二次采集。
+ * 返回 0 = 拿到可用图（*out_frame 由调用者 free），-1 = 超时。 */
+int egis0570_wait_for_finger_frame(libusb_device_handle *handle, int timeout_ms,
+                                   unsigned char **out_frame);
+
+/* 只要成败的兼容接口。 */
 int egis0570_wait_for_finger(libusb_device_handle *handle, int timeout_ms);
 
 /* 设备开关与在位检测，形状与 upek_daemon.h 一致。 */
