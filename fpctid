@@ -1,23 +1,30 @@
 #!/bin/bash
 # fpctid - 指纹栈统一命令行
+# 需要 root 时用 sudo：socket 权限是 root:wheel 660。
 SOCK=/var/run/fpcd.sock
-q() { printf '%s\n' "$1" | nc -U "$SOCK" -w 12 2>/dev/null; }
+BIN="$(cd "$(dirname "$0")" && pwd)/build"
+
+q() { printf '%s\n' "$1" | nc -U "$SOCK" -w 15 2>/dev/null; }
 
 case "${1:-status}" in
     status)  q STATUS ;;
     fingers) q TPL_LIST ;;
     test)    q "AUTH 12 0" ;;
     verify)
+        if [ -x "$BIN/fpcenroll" ]; then
+            exec "$BIN/fpcenroll" verify "${2:-1}"
+        fi
         [ -n "${2:-}" ] || { echo "用法: fpctid verify <pgm> [finger]"; exit 1; }
         q "VERIFY $2 ${3:-1}" ;;
     enroll)
-        # 现场录入：调 egis-enroll 多次后由 fpcd 汇总；这里给出引导
-        echo "请用: sudo /usr/local/bin/egis-enroll live-enroll <name> 5"
-        ;;
+        if [ -x "$BIN/fpcenroll" ]; then
+            exec "$BIN/fpcenroll" enroll "${2:-1}" "${3:-5}"
+        fi
+        echo "缺 fpcenroll，先跑：bash build-stack.sh" ;;
+    delete)  exec "$BIN/fpcenroll" delete "${2:-1}" ;;
     passwd)
-        echo "把登录密码写入加密卷："
-        echo "  sudo bash -c 'read -sp \"密码: \" p; echo \"\$p\" > /private/var/db/egis0570/store/password.txt; chmod 600 /private/var/db/egis0570/store/password.txt'"
-        ;;
+        echo "把登录密码写入加密卷（仅供锁屏 agent 代填）："
+        echo "  sudo bash -c 'read -sp \"密码: \" p; echo \"\$p\" > /private/var/db/egis0570/store/password.txt; chmod 600 /private/var/db/egis0570/store/password.txt'" ;;
     vault)   bash "$(dirname "$0")/fpcvault.sh" "${2:-status}" ;;
-    *)       echo "用法: fpctid {status|fingers|test|verify|enroll|passwd|vault}" ;;
+    *)       echo "用法: fpctid {status|fingers|test|verify|enroll|delete|passwd|vault}" ;;
 esac
