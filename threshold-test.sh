@@ -20,6 +20,14 @@ usage() {
 EOF
 }
 
+# 样本可能落在 <dir>/r00_iN.pgm 或 <dir>/out/r00_iN.pgm
+sample_file() {
+    if [ -f "$1/r00_i$2.pgm" ]; then echo "$1/r00_i$2.pgm"
+    elif [ -f "$1/out/r00_i$2.pgm" ]; then echo "$1/out/r00_i$2.pgm"
+    else echo ""
+    fi
+}
+
 # 解析 enroll compare 输出，打印: 内点 NCC 综合分
 parse_compare() {
     "$ENROLL" compare "$1" "$2" 2>/dev/null | awk '
@@ -41,11 +49,11 @@ collect)
     mkdir -p "$dir"
     echo "=== 采集异指样本: $name ==="
     echo "请换一根【未录入】的手指，按提示按压 5 次"
-    echo "样本存到 $dir，不会覆盖 out/ 里的同指样本"
+    echo "样本存到 ${dir}/out/，不会覆盖 out/ 里的同指样本"
     echo
     read -r -p "准备好了按回车..." _
     ( cd "$dir" && "$BASE/capture" 1 )
-    echo "完成: $dir/r00_i1.pgm ... r00_i5.pgm"
+    echo "完成: ${dir}/out/r00_i1.pgm ... r00_i5.pgm"
     ;;
 
 report)
@@ -69,12 +77,14 @@ report)
     found=0
     for d in "$SAMPLES"/*; do
         [ -d "$d" ] || continue
-        [ -f "$d/r00_i1.pgm" ] || continue
+        [ -n "$(sample_file "$d" 1)" ] || continue
         found=1
         echo "-- $(basename "$d") --"
         for n in 1 2 3 4 5; do
+            sf=$(sample_file "$d" "$n")
+            [ -n "$sf" ] || continue
             for m in 1 2 3 4 5; do
-                read -r inl ncc score <<< "$(parse_compare "$d/r00_i$n.pgm" "$BASE/out/r00_i$m.pgm")"
+                read -r inl ncc score <<< "$(parse_compare "$sf" "$BASE/out/r00_i$m.pgm")"
                 printf "  i%d vs 同指i%d: 内点=%2d NCC=%.3f 综合=%.3f\n" "$n" "$m" "$inl" "$ncc" "$score"
                 diff_inl="$diff_inl $inl"; diff_ncc="$diff_ncc $ncc"; diff_score="$diff_score $score"
                 n_diff=$((n_diff+1))
