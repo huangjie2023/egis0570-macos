@@ -15,7 +15,7 @@
 
 #define FPC_DEFAULT_TIMEOUT   10      /* AUTH 默认等待秒数 */
 #define FPC_TOKEN_LIFETIME    15      /* 令牌有效秒数 */
-#define FPC_MATCH_THRESHOLD   0.60    /* 综合得分阈值，需实测标定 */
+#define FPC_MATCH_THRESHOLD   0.50    /* 综合得分阈值；实测标定 2026-12-03：同指min=0.602 异指max=0.373 */
 #define FPC_MIN_FEATURES      6       /* 采集帧最少特征数 */
 #define FPC_COOLDOWN          2       /* 同一手指签令牌后的冷却秒数 */
 
