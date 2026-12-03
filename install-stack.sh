@@ -18,6 +18,7 @@ echo "[install] 安装二进制到 /usr/local/{sbin,lib/pam,bin}"
 mkdir -p /usr/local/sbin /usr/local/lib/pam /usr/local/bin /usr/local/libexec/fpc
 install -m 755 "$BUILD/fpcd"       /usr/local/sbin/fpcd
 install -m 644 "$BUILD/pam_fpc.so" /usr/local/lib/pam/pam_fpc.so
+install -m 755 "$BUILD/fpcenroll"  /usr/local/bin/fpcenroll
 install -m 755 "$BUILD/enroll"     /usr/local/bin/egis-enroll
 install -m 755 "$BUILD/capture"    /usr/local/bin/egis-capture
 install -m 755 "$BUILD/probe"      /usr/local/bin/egis-probe
@@ -50,12 +51,14 @@ done
 
 echo
 echo "[install] ---------------- 下一步 ----------------"
-echo "1) 录入指纹："
-echo "   sudo /usr/local/bin/egis-enroll live-enroll main 5"
-echo "   按提示按 5 次（同一手指、同一位置、同一角度）"
+echo "1) 录入指纹（daemon 已独占设备，必须走 socket 客户端）："
+echo "   sudo /usr/local/bin/fpcenroll enroll 1 5"
+echo "   按提示按 5 次，每次换一个落点（脚本会提示往哪偏）"
+echo "   注意：同一位置重复按会被去重跳过，模板要覆盖不同落点才管用"
 echo
 echo "2) 验证："
-echo "   sudo /usr/local/bin/egis-enroll live-verify main 2"
+echo "   sudo /usr/local/bin/fpcenroll verify 1"
+echo "   打印综合得分与阈值；同指应 >= 0.50，异指约 0.37 以下"
 echo
 echo "3) 锁屏解锁 agent：把 FpcUnlock 作为登录项加入，并在"
 echo "   系统设置 > 隐私与安全 > 辅助功能 中勾选 /usr/local/libexec/fpc/FpcUnlock"
