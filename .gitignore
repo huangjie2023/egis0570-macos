@@ -1,0 +1,11 @@
+.DS_Store
+build/
+github-build/
+out/
+*.pgm
+*.png
+cap_*.pgm
+tpl_*.tpl
+probe
+capture
+enroll
