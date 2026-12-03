@@ -51,17 +51,42 @@ fi
 
 echo
 echo "==> 开始采集（每次按压请保持约 1 秒）"
+rm -f samples/libusb/egis_*.pgm      # 清掉上一轮残留，避免拿旧图冒充本轮
 ( cd samples/libusb && "../../build/egis0570_test" "$ROUNDS" "$WAIT_S" )
 CAP_RC=$?
 
+FILES=()
+for f in samples/libusb/egis_*.pgm; do
+    [ -f "$f" ] && FILES+=("$f")
+done
+
+if [ "${#FILES[@]}" -eq 0 ]; then
+    echo
+    echo "结论：没采到图。检查手指是否真的按在传感器上（要盖住整个感应区）。"
+    exit 1
+fi
+
 echo
-echo "==> 与已有的 IOKit 版本样本比对"
+echo "==> 本轮样本两两自比对（最关键：同一根手指的多次按压必须能互相对上）"
+if [ "${#FILES[@]}" -lt 2 ]; then
+    echo "  只采到 1 张，无法自比对"
+else
+    for ((i=0; i<${#FILES[@]}; i++)); do
+        for ((j=i+1; j<${#FILES[@]}; j++)); do
+            out=$(./build/enroll compare "${FILES[$i]}" "${FILES[$j]}" 2>&1)
+            ncc=$(echo "$out" | sed -n 's/.*NCC 平移互相关 = \([0-9.]*\).*/\1/p')
+            inl=$(echo "$out" | sed -n 's/.*内点 = *\([0-9]*\).*/\1/p')
+            printf "   %s vs %s  内点=%-3s NCC=%s\n" \
+                   "$(basename "${FILES[$i]}")" "$(basename "${FILES[$j]}")" "${inl:-?}" "${ncc:-?}"
+        done
+    done
+fi
+
+echo
+echo "==> 与已有的 IOKit 版本样本比对（跨通路、可能不同手指，仅作参考）"
 REF1="out/r00_i1.pgm"
 REF2="out/r00_i3.pgm"
-SHOWN=0
-for f in samples/libusb/egis_*.pgm; do
-    [ -f "$f" ] || continue
-    SHOWN=1
+for f in "${FILES[@]}"; do
     echo "-- $(basename "$f") --"
     for ref in "$REF1" "$REF2"; do
         [ -f "$ref" ] || continue
@@ -73,13 +98,7 @@ for f in samples/libusb/egis_*.pgm; do
 done
 
 echo
-if [ "$SHOWN" = "0" ]; then
-    echo "结论：没采到图。检查手指是否真的按在传感器上（要盖住整个感应区）。"
-    exit 1
-fi
-
 echo "判读标准："
-echo "  同上手指的 NCC 应在 0.70 以上、内点 5 以上（与 IOKit 版实测同量级）"
-echo "  NCC 只有 0.3 左右 = 采到的是别的手指或坏帧"
-echo "  NCC 接近 1.0  = 几乎同一张图，说明两条通路完全等价"
-exit $CAP_RC
+echo "  自比对 NCC 0.70 以上 = libusb 采到的就是可用的指纹图，后端合格"
+echo "  自比对 NCC 0.4 左右 = 采到的是过曝/没按实的坏帧，看上面每张的 grad 与 range"
+echo "  与 IOKit 老样本 NCC 0.7 以上 = 还是同一根手指，两条通路完全等价"
