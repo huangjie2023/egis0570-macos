@@ -200,15 +200,17 @@ static void *usb_thread(void *arg) {
             }
             if (opened) {
                 Image img = {0,0,NULL};
-                int res = egis_capture_touch(&dev, &img, 0, NULL);
+                /* 用 grab：检测到合格帧即交付，不再二次 init 重采 */
+                int res = egis_grab_frame(&dev, &img, 15000, 0, NULL);
                 if (res >= 0) {
                     pthread_mutex_lock(&g_req.lock);
                     if (g_req.outpath[0]) img_save(g_req.outpath, &img);
                     pthread_mutex_unlock(&g_req.lock);
                 }
                 img_free(&img);
-                /* 采集改写了传感器状态，重新 init 恢复布防 */
-                egis_init(&dev);
+                /* grab 成功后设备仍处于布防状态，无需重新 init；
+                 * 只有 USB 错误(-2)才关掉，让外层重开并重新布防。 */
+                if (res == -2) { egis_close(&dev); opened = 0; }
                 pthread_mutex_lock(&g_req.lock);
                 g_req.result = res;
                 g_req.done = 1;
@@ -381,6 +383,11 @@ static void handle_conn(int fd) {
             if (fg < 1 || fg > FPC_MAX_FINGER) { send_line(fd, "FAIL bad-request"); continue; }
             DIR *d = opendir(FPC_STAGE_DIR);
             int added = 0;
+            /* 本次已接受的模板，用于剔除"同一落点重复按"的帧。
+             * 114x57 面积小，模板必须覆盖不同落点才有用，
+             * 同一位置采 5 张等于只有 1 张（实测位置一偏 NCC 就掉到 0.07）。 */
+            Image kept[FPC_MAX_PER_FINGER];
+            memset(kept, 0, sizeof(kept));
             if (d) {
                 struct dirent *e;
                 while ((e = readdir(d)) && added < FPC_MAX_PER_FINGER) {
@@ -388,15 +395,20 @@ static void handle_conn(int fd) {
                     if (l < 4 || strcmp(e->d_name + l - 4, ".pgm") != 0) continue;
                     char src[512], dst[512], imgp[512];
                     snprintf(src, sizeof(src), "%s/%s", FPC_STAGE_DIR, e->d_name);
-                    Image raw;
-                    if (img_load(src, &raw) != 0) continue;
-                    img_free(&raw);
                     /* 从 PGM 重建特征：走 img_load -> preprocess -> extract_features */
-                    Image pp; Features f;
+                    Image raw, pp; Features f;
                     if (img_load(src, &raw) != 0) continue;
                     if (preprocess(&raw, &pp) != 0) { img_free(&raw); continue; }
                     img_free(&raw);
                     if (extract_features(&pp, &f) < 0) { img_free(&pp); continue; }
+
+                    int dup = 0;
+                    for (int k = 0; k < added; k++) {
+                        int ddx = 0, ddy = 0;
+                        if (match_ncc(&kept[k], &pp, 10, &ddx, &ddy) >= 0.92) { dup = 1; break; }
+                    }
+                    if (dup) { features_free(&f); img_free(&pp); continue; }
+
                     int seq = 1;
                     while (seq <= FPC_MAX_PER_FINGER) {
                         tpl_name(dst, sizeof(dst), fg, seq, "tpl");
@@ -407,11 +419,13 @@ static void handle_conn(int fd) {
                     tpl_name(imgp, sizeof(imgp), fg, seq, "pgm");
                     save_template(dst, &f);
                     img_save(imgp, &pp);
-                    features_free(&f); img_free(&pp);
+                    features_free(&f);
+                    kept[added] = pp;   /* 交接所有权，统一在下面释放 */
                     added++;
                 }
                 closedir(d);
             }
+            for (int k = 0; k < added; k++) img_free(&kept[k]);
             send_line(fd, "OK %d %d", added, count_tpls());
         } else if (strncmp(line, "ENROLL_ABORT", 12) == 0) {
             send_line(fd, "OK");
