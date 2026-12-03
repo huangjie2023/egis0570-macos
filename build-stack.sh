@@ -18,6 +18,10 @@ clang -O2 -fobjc-arc -framework Cocoa -framework ApplicationServices \
 echo "[build] fpcenroll (录入/验证客户端)..."
 clang -O2 -Wall fpcenroll.c -o build/fpcenroll
 
+echo "[build] grabtest (抓帧链路验证，免 daemon)..."
+clang -O2 -Wall -framework IOKit -framework CoreFoundation \
+    grabtest.c egis_usb.c fpsift.c -lm -o build/grabtest
+
 echo "[build] enroll / capture (已有工具)..."
 clang -O2 -framework IOKit -framework CoreFoundation enroll.c fpsift.c -lm -o build/enroll
 clang -O2 -framework IOKit -framework CoreFoundation capture.c -o build/capture
