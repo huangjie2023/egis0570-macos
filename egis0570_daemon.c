@@ -32,9 +32,6 @@
 #include <libusb.h>
 #include "egis0570_daemon.h"
 
-#define EGIS0570_VID          0x1c7a
-#define EGIS0570_PID          0x0570
-
 #define EGIS_OUT_EP           0x04    /* bulk OUT */
 #define EGIS_IN_EP            0x83    /* bulk IN  */
 
@@ -157,34 +154,92 @@ static double frame_grad_energy(const unsigned char *p, int w, int h) {
 
 #define EGIS_FINGER_GRAD_MIN  7.0   /* 低于此值视为空帧 */
 
-/* 布防等待：只发 repeat 序列，不重发 init。连续两次超过梯度门限
- * 才认为手指确实按上来了，避免单帧噪声误触发。返回 0 表示检测到。 */
-int egis0570_wait_for_finger(libusb_device_handle *handle, int timeout_ms) {
-    if (!handle) return -1;
+/* 一帧能不能用：梯度够高（有脊线）+ 没有大面积削顶/死黑（过曝或没按实）。
+ * 削顶判据很必要——实测有几张 max=254/min=0、mean 冲到 180 的过曝帧，
+ * 梯度很高但脊线已经糊成一片，跟任何手指都只能比出 0.3 左右。 */
+static int frame_is_good(const unsigned char *p, int w, int h, double *grad_out) {
+    int total = w * h;
+    long long sum = 0;
+    int clip = 0;
+    for (int i = 0; i < total; i++) {
+        sum += p[i];
+        if (p[i] >= 250 || p[i] <= 5) clip++;
+    }
+    double mean = (double)sum / total;
+    double g = frame_grad_energy(p, w, h);
+    if (grad_out) *grad_out = g;
+
+    if (g < EGIS_FINGER_GRAD_MIN) return 0;            /* 空帧 */
+    if ((long long)clip * 100 > (long long)total * 10) return 0;  /* 削顶超过 10% */
+    if (mean < 30 || mean > 215) return 0;             /* 整体过曝或过暗 */
+    return 1;
+}
+
+/* 布防等待：反复发 repeat 序列，把第一张"连续两帧都合格"的图直接交出去。
+ *
+ * 注意这里不再走 capture_fingerprint_image 重新 init。原因是实测出来的：
+ * 这颗传感器按压式、边沿触发——init 之后必须来一次**新的**按压才会出图。
+ * 如果手指已经按着不动，init 完再取就是一张空帧（本轮实测第 2 次就这样
+ * 丢了：141ms 检测到手指，重采后拿到 grad=4.33 的空图）。
+ * 所以谁检测到就谁交付，一次成功。 */
+int egis0570_wait_for_finger_frame(libusb_device_handle *handle, int timeout_ms,
+                                   unsigned char **out_frame) {
+    if (!handle || !out_frame) return -1;
+    *out_frame = NULL;
 
     unsigned char *pkt = malloc(EGIS_PACKET_SIZE);
     if (!pkt) return -1;
 
     long long deadline = egis_now_ms() + timeout_ms;
     int hits = 0, rc = -1;
+    unsigned char *prev = malloc(EGIS_FRAME_SIZE);   /* 上一张合格的帧 */
+    int prev_valid = 0;
+
+    if (!prev) { free(pkt); return -1; }
 
     while (egis_now_ms() < deadline) {
         long long t_poll = egis_now_ms();
         int n = egis_run_sequence(handle, egis_repeat_cmds, ARRAY_LEN(egis_repeat_cmds), pkt);
         if (n >= EGIS_FRAME_SIZE) {
-            double g = frame_grad_energy(pkt, EGIS0570_IMG_W, EGIS0570_IMG_H);
+            double g = 0.0;
+            int good = frame_is_good(pkt, EGIS0570_IMG_W, EGIS0570_IMG_H, &g);
             if (getenv("EGIS0570_DEBUG"))
-                fprintf(stderr, "  [poll] grad=%.2f  %lldms\n", g, egis_now_ms() - t_poll);
-            if (g >= EGIS_FINGER_GRAD_MIN) {
+                fprintf(stderr, "  [poll] grad=%.2f good=%d  %lldms\n",
+                        g, good, egis_now_ms() - t_poll);
+            if (good) {
+                /* 记住这张：连续两帧都合格时，交出去的是前一张，
+                 * 它的曝光已经稳定，比刚好触发的那张更可靠。 */
+                unsigned char *cur = malloc(EGIS_FRAME_SIZE);
+                if (cur) {
+                    memcpy(cur, pkt, EGIS_FRAME_SIZE);
+                    free(prev);
+                    prev = cur;
+                    prev_valid = 1;
+                }
                 if (++hits >= 2) { rc = 0; break; }
             } else {
                 hits = 0;
+                prev_valid = 0;
             }
         }
     }
 
     free(pkt);
+    if (rc == 0 && prev_valid) {
+        *out_frame = prev;
+    } else {
+        free(prev);
+        *out_frame = NULL;
+    }
     return rc;
+}
+
+/* 兼容旧接口：只要成败，不要图。 */
+int egis0570_wait_for_finger(libusb_device_handle *handle, int timeout_ms) {
+    unsigned char *p = NULL;
+    int r = egis0570_wait_for_finger_frame(handle, timeout_ms, &p);
+    free(p);
+    return r;
 }
 
 /* ------------------------------------------------------------------ *
@@ -408,21 +463,14 @@ int main(int argc, char **argv) {
         fflush(stdout);
 
         long long t0 = egis_now_ms();
-        if (egis0570_wait_for_finger(g_handle, wait_ms) != 0) {
-            printf("  超时：没有检测到手指（画面太平）\n");
+        unsigned char *img = NULL;
+        if (egis0570_wait_for_finger_frame(g_handle, wait_ms, &img) != 0 || !img) {
+            printf("  超时：没有检测到可用的按压（画面太平或过曝）\n");
             continue;
         }
-        long long detect_ms = egis_now_ms() - t0;
-
-        int height = 0;
-        unsigned char *img = egis0570_capture_fingerprint_image(g_handle, &height);
-        if (!img) {
-            printf("  检测到手指，但取图失败\n");
-            usleep(400000);
-            continue;
-        }
-
         long long dt = egis_now_ms() - t0;
+
+        int height = EGIS0570_IMG_H;
         int mn = 255, mx = 0;
         long sum = 0;
         for (int p = 0; p < EGIS_FRAME_SIZE; p++) {
@@ -430,10 +478,9 @@ int main(int argc, char **argv) {
             if (img[p] > mx) mx = img[p];
             sum += img[p];
         }
-        printf("  取图成功: %dx%d, mean=%ld min=%d max=%d range=%d, grad=%.2f\n",
+        printf("  取图成功: %dx%d, mean=%ld min=%d max=%d range=%d, grad=%.2f, %lldms\n",
                EGIS0570_IMG_W, height, sum / EGIS_FRAME_SIZE, mn, mx, mx - mn,
-               frame_grad_energy(img, EGIS0570_IMG_W, height));
-        printf("  用时: 检测 %lldms + 取图 %lldms\n", detect_ms, dt - detect_ms);
+               frame_grad_energy(img, EGIS0570_IMG_W, height), dt);
 
         char path[64];
         snprintf(path, sizeof(path), "egis_%02d.pgm", i);
@@ -442,7 +489,7 @@ int main(int argc, char **argv) {
             ok++;
         }
         free(img);
-        usleep(400000);
+        usleep(300000);
     }
 
     egis0570_close_device();
