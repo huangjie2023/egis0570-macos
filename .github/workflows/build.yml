@@ -31,18 +31,22 @@ jobs:
       - name: Build capture
         run: clang -O2 -Wall -framework IOKit -framework CoreFoundation capture.c -o capture
 
+      - name: Build enroll (register + match verify)
+        run: clang -O2 -framework IOKit -framework CoreFoundation enroll.c fpsift.c -lm -o enroll
+
       - name: Verify architecture
         run: |
           echo "=== file ==="
-          file probe capture
+          file probe capture enroll
           echo "=== must be x86_64 ==="
           lipo -archs probe
           lipo -archs capture
+          lipo -archs enroll
 
       - name: Package
         run: |
           mkdir -p release
-          cp probe capture release/
+          cp probe capture enroll release/
           cp README.md release/
           tar -czf egis0570-macos-x86_64.tar.gz -C release .
 
