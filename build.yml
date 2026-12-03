@@ -1,0 +1,58 @@
+name: Build egis0570 tools
+
+# EgisTec 1c7a:0570 取图工具编译
+# 关键：必须用 macos-15-intel —— 用户黑苹果是 x86_64，arm64 runner 编出的二进制无法运行
+# macos-13 已于 2025-12-04 退役；macos-15-intel 是 GitHub 最后一个 x86_64 macOS 镜像（到 2027-08）
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - '*.c'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          uname -m
+          clang --version | head -2
+          xcrun --sdk macosx --show-sdk-path
+
+      - name: Build probe
+        run: clang -O2 -Wall -framework IOKit -framework CoreFoundation probe.c -o probe
+
+      - name: Build capture
+        run: clang -O2 -Wall -framework IOKit -framework CoreFoundation capture.c -o capture
+
+      - name: Build enroll (register + match verify)
+        run: clang -O2 -framework IOKit -framework CoreFoundation enroll.c fpsift.c -lm -o enroll
+
+      - name: Verify architecture
+        run: |
+          echo "=== file ==="
+          file probe capture enroll
+          echo "=== must be x86_64 ==="
+          lipo -archs probe
+          lipo -archs capture
+          lipo -archs enroll
+
+      - name: Package
+        run: |
+          mkdir -p release
+          cp probe capture enroll release/
+          cp README.md release/
+          tar -czf egis0570-macos-x86_64.tar.gz -C release .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: egis0570-macos-x86_64
+          path: egis0570-macos-x86_64.tar.gz
+          if-no-files-found: error

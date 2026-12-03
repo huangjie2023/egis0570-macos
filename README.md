@@ -62,3 +62,26 @@ workflow 固定用 `macos-15-intel` runner：
 ## 许可
 
 协议逆向参考 `tmullender/egis-eh570`（GPL）；本项目代码按 GPL-3.0 发布。
+
+## Enrollment + matching verification tool (`enroll`)
+
+Zero-dependency (pure C, libm only) Shi-Tomasi keypoint + 128-dim descriptor matcher
+plus translation-search normalized cross correlation (NCC). Ported the decision
+logic from `keno2003/libfprint-egis0570` (ratio test + RANSAC geometric consensus).
+
+```
+./enroll live-enroll <name> [touches]   # enroll from live touches (default 3), saves tpl_<name>.tpl
+./enroll live-verify <name> [touches]   # verify against template
+./enroll img-enroll  <name> <pgm...>    # enroll from existing PGM captures
+./enroll img-verify  <name> <pgm...>    # verify existing captures
+./enroll compare <a.pgm> <b.pgm>        # compare two captures
+./enroll info <pgm|tpl>                 # feature info
+```
+
+Score interpretation (empirical on this sensor, small 114x57 press-type image):
+- RANSAC inliers: same-touch frames ~8-9, identical image = feature count (115)
+- NCC: same finger >0.7, different finger expected <0.4
+
+**Note:** thresholds need real different-finger samples to finalize. This matcher
+is for feasibility verification; it is NOT a system-level Touch ID replacement
+(no Secure Enclave, no FileVault pre-boot unlock).
