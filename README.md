@@ -22,8 +22,23 @@ EgisTec `1c7a:0570` 指纹传感器取图验证工具，面向 macOS / 黑苹果
 | `capture.c` | 取图：发送初始化+采集命令，输出 PGM 灰度图到 `out/` |
 | `enroll.c` + `fpsift.c` | 注册/匹配验证工具（已支持现场采集与离线比对） |
 | `fpcd.c` + `egis_usb.c` | 认证守护进程：常驻布防、令牌签发、模板管理 |
+| `fpcenroll.c` | 通过 socket 操作 fpcd 的录入/验证客户端（daemon 独占设备后必须用它） |
 | `pam_fpc.c` | PAM 模块：sudo 指纹免密 |
 | `FpcUnlock.m` | 锁屏代理：AX 检测 + CGEvent 代填密码 |
+
+### 采集层的两个硬坑（已修）
+
+1. **管道号不能写死**。这颗传感器两次枚举的端点顺序会变：本机遇到过
+   `pipe1=IN(0x83) / pipe2=OUT(0x04)`，与常见的 `1=OUT / 2=IN` 相反。
+   写死会导致 `WritePipeTO` 返回 `0xe00002c2`（kIOReturnBadArgument）。
+   现在 `egis_open()` 按端点地址解析，存进 `EgisPriv.pipe_in/pipe_out`。
+2. **不能二次 init 重采**。按压式边沿触发：`init` 之后要一次**新的按压**才出图，
+   手指按着不动时重发 init 只能拿到空帧（实测复现）。
+   `egis_grab_frame()` 只在未布防时 init 一次，之后纯 repeat 轮询，
+   把通过质量闸门的那一帧直接交付。
+
+质量闸门为**平均梯度能量 ≥ 7.0 且削顶像素 < 5%**。空帧梯度实测 4.3，
+有效按压 10–14；过曝帧（`max=254` 大面积）梯度高但脊线糊，必须拒。
 
 ## 完整认证栈（用户态，不装 kext）
 
