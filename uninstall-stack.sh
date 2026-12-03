@@ -11,6 +11,7 @@ rm -f /Library/LaunchDaemons/com.egis.fpcd.plist
 rm -f /usr/local/sbin/fpcd
 rm -f /usr/local/lib/pam/pam_fpc.so
 rm -f /usr/local/bin/egis-enroll /usr/local/bin/egis-capture /usr/local/bin/egis-probe
+rm -f /usr/local/bin/fpcenroll
 rm -f /usr/local/libexec/fpc/FpcUnlock
 rmdir /usr/local/libexec/fpc 2>/dev/null || true
 
